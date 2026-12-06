@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# OPLUS vendor kernel modules.
+#
+# The OPLUS vendor tree (vendor/oplus) is a separate source drop and is NOT
+# part of this port.  When it is present, replace this file with the real
+# vendor/Kconfig so that its sub-Kconfigs are sourced.
+#
+# Left empty on purpose: an empty Kconfig keeps `source "vendor/Kconfig"`
+# in Kconfig.ext working in a tree that does not carry the vendor drop.

@@ -146,7 +146,7 @@ index 2f97feb5d..9b2c31f0c 100644
  obj-$(CONFIG_SCSI_UFSHCD_PCI) += ufshcd-pci.o
  obj-$(CONFIG_SCSI_UFSHCD_PLATFORM) += ufshcd-pltfrm.o
 diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
-index a80c69984..cb6ba2e64 100644
+index a80c69984..7eb659956 100644
 --- a/drivers/ufs/host/ufs-qcom.c
 +++ b/drivers/ufs/host/ufs-qcom.c
 @@ -4,6 +4,8 @@
@@ -183,28 +183,7 @@ index a80c69984..cb6ba2e64 100644
  
  	/*
  	 * Set Maximum bandwidth vote before initializing the UFS controller and
-@@ -1509,6 +1517,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
- 	struct ufs_clk_info *clki;
- 	const struct ufs_qcom_drvdata *drvdata = of_device_get_match_data(hba->dev);
- 
-+	do { } while (0);
- 	host = devm_kzalloc(dev, sizeof(*host), GFP_KERNEL);
- 	if (!host)
- 		return -ENOMEM;
-@@ -1520,6 +1529,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
- 	/* Setup the optional reset control of HCI */
- 	host->core_reset = devm_reset_control_get_optional(hba->dev, "rst");
- 	if (IS_ERR(host->core_reset)) {
-+		do { } while (0);
- 		err = dev_err_probe(dev, PTR_ERR(host->core_reset),
- 				    "Failed to get reset control\n");
- 		goto out_variant_clear;
-@@ -1533,19 +1543,23 @@ static int ufs_qcom_init(struct ufs_hba *hba)
- 	err = devm_reset_controller_register(dev, &host->rcdev);
- 	if (err)
- 		dev_warn(dev, "Failed to register reset controller\n");
-+	do { } while (0);
- 
+@@ -1537,7 +1545,8 @@ static int ufs_qcom_init(struct ufs_hba *hba)
  	if (!has_acpi_companion(dev)) {
  		host->generic_phy = devm_phy_get(dev, "ufsphy");
  		if (IS_ERR(host->generic_phy)) {
@@ -214,49 +193,7 @@ index a80c69984..cb6ba2e64 100644
  			goto out_variant_clear;
  		}
  	}
- 
-+	do { } while (0);
- 	err = ufs_qcom_icc_init(host);
- 	if (err)
- 		goto out_variant_clear;
- 
-+	do { } while (0);
- 	host->device_reset = devm_gpiod_get_optional(dev, "reset",
- 						     GPIOD_OUT_HIGH);
- 	if (IS_ERR(host->device_reset)) {
-@@ -1569,6 +1583,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
- 	if (err)
- 		goto out_variant_clear;
- 
-+	do { } while (0);
- 	ufs_qcom_set_caps(hba);
- 	ufs_qcom_advertise_quirks(hba);
- 	ufs_qcom_set_host_params(hba);
-@@ -1591,6 +1606,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
- 	if (drvdata && drvdata->no_phy_retention)
- 		hba->spm_lvl = UFS_PM_LVL_5;
- 
-+	do { } while (0);
- 	return 0;
- 
- out_variant_clear:
-@@ -2812,12 +2828,15 @@ static int ufs_qcom_probe(struct platform_device *pdev)
- {
- 	int err;
- 	struct device *dev = &pdev->dev;
-+	msleep(2000);
- 
-+	do { } while (0);
- 	/* Perform generic probe */
- 	err = ufshcd_pltfrm_init(pdev, &ufs_hba_qcom_vops);
- 	if (err)
- 		return dev_err_probe(dev, err, "ufshcd_pltfrm_init() failed\n");
- 
-+	do { } while (0);
- 	return 0;
- }
- 
-@@ -2881,7 +2900,24 @@ static struct platform_driver ufs_qcom_pltform = {
+@@ -2881,7 +2890,23 @@ static struct platform_driver ufs_qcom_pltform = {
  		.acpi_match_table = ACPI_PTR(ufs_qcom_acpi_match),
  	},
  };
@@ -265,11 +202,10 @@ index a80c69984..cb6ba2e64 100644
 +{
 +	int ret;
 +
-+
-+	do { } while (0);
 +	ret = platform_driver_register(&ufs_qcom_pltform);
 +	if (!ret)
-+		do { } while (0);
++		return 0;
++
 +	return ret;
 +}
 +module_init(ufs_qcom_pltform_init);
