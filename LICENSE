@@ -1,0 +1,6 @@
+The patches and ported source in this repository are derivative works of the
+Linux kernel and are provided under the GNU General Public License version 2
+(GPL-2.0), the same license as the kernel tree they apply to.
+
+Ported vendor source files retain their original copyright notices and license
+headers as found in each file.
