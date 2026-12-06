@@ -1,0 +1,198 @@
+diff --git a/drivers/soc/qcom/Kconfig b/drivers/soc/qcom/Kconfig
+index 2caadbbcf..c96f57c57 100644
+--- a/drivers/soc/qcom/Kconfig
++++ b/drivers/soc/qcom/Kconfig
+@@ -297,6 +297,15 @@ config QCOM_PBS
+ 
+ endmenu
+ 
++config QCOM_DYNAMIC_RAMOOPS
++	tristate "Enable Dynamic Ramoops Device support"
++	depends on PSTORE_RAM
++	help
++	  Enablement of this driver ensures that ramoops region can be anywhere
++	  in the DDR and not necessarily at the start. It provides RAMOOPS
++	  awareness and it reads all ramoops property from device tree and registers
++	  ramoops platform device and driver for this device will still be fs/pstore/ram.c .
++
+ config QCOM_UBWC_CONFIG
+ 	tristate
+ 	help
+diff --git a/drivers/soc/qcom/Makefile b/drivers/soc/qcom/Makefile
+index b7f1d2a57..9534d4654 100644
+--- a/drivers/soc/qcom/Makefile
++++ b/drivers/soc/qcom/Makefile
+@@ -40,3 +40,6 @@ qcom_ice-objs			+= ice.o
+ obj-$(CONFIG_QCOM_INLINE_CRYPTO_ENGINE)	+= qcom_ice.o
+ obj-$(CONFIG_QCOM_PBS) +=	qcom-pbs.o
+ obj-$(CONFIG_QCOM_UBWC_CONFIG) += ubwc_config.o
++obj-$(CONFIG_QCOM_DYNAMIC_RAMOOPS) += qcom_dynamic_ramoops.o
++obj-y += debug_symbol_impl.o
++obj-$(CONFIG_QCOM_PMIC_GLINK) += qti_pmic_glink_shim.o
+diff --git a/drivers/soc/qcom/llcc-qcom.c b/drivers/soc/qcom/llcc-qcom.c
+index d5ce09d61..3fc1fcf49 100644
+--- a/drivers/soc/qcom/llcc-qcom.c
++++ b/drivers/soc/qcom/llcc-qcom.c
+@@ -4590,6 +4590,7 @@ static const struct of_device_id qcom_llcc_of_match[] = {
+ 	{ .compatible = "qcom,sm8550-llcc", .data = &sm8550_cfgs },
+ 	{ .compatible = "qcom,sm8650-llcc", .data = &sm8650_cfgs },
+ 	{ .compatible = "qcom,sm8750-llcc", .data = &sm8750_cfgs },
++	{ .compatible = "qcom,sun-llcc", .data = &sm8750_cfgs },
+ 	{ .compatible = "qcom,x1e80100-llcc", .data = &x1e80100_cfgs },
+ 	{ }
+ };
+diff --git a/drivers/soc/qcom/rpmh-internal.h b/drivers/soc/qcom/rpmh-internal.h
+index e3cf1beff..38abec61c 100644
+--- a/drivers/soc/qcom/rpmh-internal.h
++++ b/drivers/soc/qcom/rpmh-internal.h
+@@ -11,7 +11,7 @@
+ #include <linux/wait.h>
+ #include <soc/qcom/tcs.h>
+ 
+-#define TCS_TYPE_NR			4
++#define TCS_TYPE_NR			5
+ #define MAX_CMDS_PER_TCS		16
+ #define MAX_TCS_PER_TYPE		3
+ #define MAX_TCS_NR			(MAX_TCS_PER_TYPE * TCS_TYPE_NR)
+diff --git a/drivers/soc/qcom/rpmh-rsc.c b/drivers/soc/qcom/rpmh-rsc.c
+index c6f7d5c9c..e7deb9d50 100644
+--- a/drivers/soc/qcom/rpmh-rsc.c
++++ b/drivers/soc/qcom/rpmh-rsc.c
+@@ -34,6 +34,7 @@
+ 
+ #include "rpmh-internal.h"
+ 
++
+ #define CREATE_TRACE_POINTS
+ #include "trace-rpmh.h"
+ 
+@@ -957,13 +958,16 @@ static int rpmh_rsc_pd_attach(struct rsc_drv *drv, struct device *dev)
+ 	return ret;
+ }
+ 
+-static int rpmh_probe_tcs_config(struct platform_device *pdev, struct rsc_drv *drv)
++static int rpmh_probe_tcs_config(struct platform_device *pdev, struct rsc_drv *drv,
++				 struct device_node *cfg_np)
+ {
+ 	struct tcs_type_config {
+ 		u32 type;
+ 		u32 n;
+ 	} tcs_cfg[TCS_TYPE_NR] = { { 0 } };
+-	struct device_node *dn = pdev->dev.of_node;
++	struct device_node *dn = cfg_np ? cfg_np : pdev->dev.of_node;
++	struct device_node *tcs_np = dn;
++	struct device_node *cn;
+ 	u32 config, max_tcs, ncpt, offset;
+ 	int i, ret, n, st = 0;
+ 	struct tcs_group *tcs;
+@@ -982,19 +986,28 @@ static int rpmh_probe_tcs_config(struct platform_device *pdev, struct rsc_drv *d
+ 	ncpt = config & (DRV_NCPT_MASK << DRV_NCPT_SHIFT);
+ 	ncpt = ncpt >> DRV_NCPT_SHIFT;
+ 
+-	n = of_property_count_u32_elems(dn, "qcom,tcs-config");
++	if (!of_find_property(dn, "qcom,tcs-config", NULL)) {
++		for_each_child_of_node(dn, cn) {
++			if (of_node_name_eq(cn, "channel")) {
++				tcs_np = cn;
++				break;
++			}
++		}
++	}
++
++	n = of_property_count_u32_elems(tcs_np, "qcom,tcs-config");
+ 	if (n != 2 * TCS_TYPE_NR)
+ 		return -EINVAL;
+ 
+ 	for (i = 0; i < TCS_TYPE_NR; i++) {
+-		ret = of_property_read_u32_index(dn, "qcom,tcs-config",
++		ret = of_property_read_u32_index(tcs_np, "qcom,tcs-config",
+ 						 i * 2, &tcs_cfg[i].type);
+ 		if (ret)
+ 			return ret;
+ 		if (tcs_cfg[i].type >= TCS_TYPE_NR)
+ 			return -EINVAL;
+ 
+-		ret = of_property_read_u32_index(dn, "qcom,tcs-config",
++		ret = of_property_read_u32_index(tcs_np, "qcom,tcs-config",
+ 						 i * 2 + 1, &tcs_cfg[i].n);
+ 		if (ret)
+ 			return ret;
+@@ -1031,6 +1044,9 @@ static int rpmh_probe_tcs_config(struct platform_device *pdev, struct rsc_drv *d
+ static int rpmh_rsc_probe(struct platform_device *pdev)
+ {
+ 	struct device_node *dn = pdev->dev.of_node;
++	struct device_node *cfg_np = NULL;
++	struct device_node *np;
++	struct device *drv_dev = NULL;
+ 	struct rsc_drv *drv;
+ 	char drv_id[10] = {0};
+ 	int ret, irq;
+@@ -1051,8 +1067,20 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
+ 		return -ENOMEM;
+ 
+ 	ret = of_property_read_u32(dn, "qcom,drv-id", &drv->id);
+-	if (ret)
+-		return ret;
++	if (ret) {
++		/* Multi-drv layout: drv@N children carry qcom,drv-id */
++		for_each_child_of_node(dn, np) {
++			if (!of_node_name_eq(np, "drv"))
++				continue;
++			ret = of_property_read_u32(np, "qcom,drv-id", &drv->id);
++			if (ret)
++				return ret;
++			cfg_np = np;
++			break;
++		}
++		if (!cfg_np)
++			return -EINVAL;
++	}
+ 
+ 	drv->name = of_get_property(dn, "label", NULL);
+ 	if (!drv->name)
+@@ -1074,7 +1102,7 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
+ 	else
+ 		drv->regs = rpmh_rsc_reg_offset_ver_2_7;
+ 
+-	ret = rpmh_probe_tcs_config(pdev, drv);
++	ret = rpmh_probe_tcs_config(pdev, drv, cfg_np);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -1122,6 +1150,25 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
+ 	dev_set_drvdata(&pdev->dev, drv);
+ 	drv->dev = &pdev->dev;
+ 
++	if (cfg_np) {
++		drv_dev = kzalloc(sizeof(*drv_dev), GFP_KERNEL);
++		if (!drv_dev)
++			return -ENOMEM;
++		drv_dev->parent = &pdev->dev;
++		drv_dev->of_node = cfg_np;
++		dev_set_name(drv_dev, "%s:%pOFn", dev_name(&pdev->dev), cfg_np);
++		ret = device_register(drv_dev);
++		if (ret) {
++			put_device(drv_dev);
++			return ret;
++		}
++		dev_set_drvdata(drv_dev, drv);
++		drv->dev = drv_dev;
++		ret = of_platform_populate(cfg_np, NULL, NULL, drv_dev);
++		if (ret)
++			return ret;
++	}
++
+ 	ret = devm_of_platform_populate(&pdev->dev);
+ 	if (ret && pdev->dev.pm_domain) {
+ 		dev_pm_genpd_remove_notifier(&pdev->dev);
+diff --git a/drivers/soc/qcom/rpmh.c b/drivers/soc/qcom/rpmh.c
+index 8903ed956..393d8b53b 100644
+--- a/drivers/soc/qcom/rpmh.c
++++ b/drivers/soc/qcom/rpmh.c
+@@ -500,3 +500,6 @@ void rpmh_invalidate(const struct device *dev)
+ 	spin_unlock_irqrestore(&ctrlr->cache_lock, flags);
+ }
+ EXPORT_SYMBOL_GPL(rpmh_invalidate);
++
++MODULE_DESCRIPTION("Qualcomm RPMh driver");
++MODULE_LICENSE("GPL v2");

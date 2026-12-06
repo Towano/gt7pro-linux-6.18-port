@@ -1,0 +1,23 @@
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c b/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
+index 8af777f7d..07eb992c4 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
+@@ -24,6 +24,7 @@
+ #include "phy-qcom-qmp-common.h"
+ 
+ #include "phy-qcom-qmp.h"
++
+ #include "phy-qcom-qmp-pcs-ufs-v2.h"
+ #include "phy-qcom-qmp-pcs-ufs-v3.h"
+ #include "phy-qcom-qmp-pcs-ufs-v4.h"
+@@ -2225,6 +2226,10 @@ static const struct of_device_id qmp_ufs_of_match_table[] = {
+ 	}, {
+ 		.compatible = "qcom,sm8750-qmp-ufs-phy",
+ 		.data = &sm8750_ufsphy_cfg,
++	}, {
++		/* 设备 DT 里 SM8750 的 UFS PHY 用这个厂商名 */
++		.compatible = "qcom,ufs-phy-qmp-v4-sun",
++		.data = &sm8750_ufsphy_cfg,
+ 	},
+ 
+ 	{ },

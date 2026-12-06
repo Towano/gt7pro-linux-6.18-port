@@ -1,0 +1,72 @@
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index 7feb7dde6..b109a28cc 100644
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -1668,7 +1668,7 @@ struct task_struct {
+ 	struct callback_head		mce_kill_me;
+ 	int				mce_count;
+ #endif
+-	ANDROID_VENDOR_DATA_ARRAY(1, 6);
++	ANDROID_VENDOR_DATA_ARRAY(1, 64);
+ 	ANDROID_OEM_DATA_ARRAY(1, 6);
+ 
+ #ifdef CONFIG_KRETPROBES
+diff --git a/kernel/sched/Makefile b/kernel/sched/Makefile
+index 1c3707bb9..458f2304f 100644
+--- a/kernel/sched/Makefile
++++ b/kernel/sched/Makefile
+@@ -38,3 +38,4 @@ obj-y += fair.o
+ obj-y += build_policy.o
+ obj-y += build_utility.o
+ obj-$(CONFIG_ANDROID_VENDOR_HOOKS) += vendor_hooks.o
++obj-$(CONFIG_SCHED_WALT) += walt/
+diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
+index 1afe0d259..93bdfcbbc 100644
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -3499,11 +3499,45 @@ static inline void uclamp_rq_set(struct rq *rq, enum uclamp_id clamp_id,
+ 	WRITE_ONCE(rq->uclamp[clamp_id].value, value);
+ }
+ 
++
++
+ static inline bool uclamp_rq_is_idle(struct rq *rq)
+ {
+ 	return rq->uclamp_flags & UCLAMP_FLAG_IDLE;
+ }
+ 
++/*
++ * GT7 Pro 6.18 port: 6.6 exposed uclamp_rq_util_with(); 6.18 open-codes it
++ * at the call sites in fair.c and dropped the helper. Same semantics,
++ * rebuilt from the 6.6 body using the accessors 6.18 still exports.
++ */
++static __always_inline
++unsigned long uclamp_rq_util_with(struct rq *rq, unsigned long util,
++				  struct task_struct *p)
++{
++	unsigned long min_util = 0;
++	unsigned long max_util = 0;
++
++	if (!static_branch_likely(&sched_uclamp_used))
++		return util;
++
++	if (p) {
++		min_util = uclamp_eff_value(p, UCLAMP_MIN);
++		max_util = uclamp_eff_value(p, UCLAMP_MAX);
++
++		if (uclamp_rq_is_idle(rq))
++			goto out;
++	}
++
++	min_util = max_t(unsigned long, min_util, uclamp_rq_get(rq, UCLAMP_MIN));
++	max_util = max_t(unsigned long, max_util, uclamp_rq_get(rq, UCLAMP_MAX));
++out:
++	if (unlikely(min_util >= max_util))
++		return min_util;
++
++	return clamp(util, min_util, max_util);
++}
++
+ /* Is the rq being capped/throttled by uclamp_max? */
+ static inline bool uclamp_rq_is_capped(struct rq *rq)
+ {

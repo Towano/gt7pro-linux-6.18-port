@@ -1,0 +1,888 @@
+diff --git a/drivers/clk/qcom/Kconfig b/drivers/clk/qcom/Kconfig
+index 6fef0bfc1..7be230c00 100644
+--- a/drivers/clk/qcom/Kconfig
++++ b/drivers/clk/qcom/Kconfig
+@@ -19,6 +19,15 @@ menuconfig COMMON_CLK_QCOM
+ 
+ if COMMON_CLK_QCOM
+ 
++config QCOM_GDSC_REGULATOR
++	tristate "GDSC regulator driver"
++	depends on COMMON_CLK_QCOM
++	help
++	  This driver supports globally distributed switch controller (GDSC)
++	  devices in regulator framework.
++	  Say Y if you want to support clients using regulator framework APIs
++	  to control GDSCs.
++
+ config CLK_GLYMUR_DISPCC
+ 	tristate "GLYMUR Display Clock Controller"
+ 	depends on ARM64 || COMPILE_TEST
+@@ -1269,6 +1278,12 @@ config SM_GCC_8450
+ 	  Say Y if you want to use peripheral devices such as UART,
+ 	  SPI, I2C, USB, SD/UFS, PCIe etc.
+ 
++config SM_GCC_SUN
++	tristate "SUN Global Clock Controller"
++	help
++	  Support for the global clock controller on Qualcomm Technologies, Inc
++	  Sun devices.
++
+ config SM_GCC_8550
+ 	tristate "SM8550 Global Clock Controller"
+ 	depends on ARM64 || COMPILE_TEST
+@@ -1569,3 +1584,56 @@ config SM_VIDEOCC_8450
+ 	  Say Y if you want to support video devices and functionality such as
+ 	  video encode/decode.
+ endif
++
++config SM_CAMCC_SUN
++	tristate "SUN Camera Clock Controller"
++	help
++	  Support for the SUN Camera Clock Controller on Qualcomm Technologies, Inc
++	  SUN devices.
++
++config SM_DISPCC_SUN
++	tristate "SUN Display Clock Controller"
++	help
++	  Support for the SUN Display Clock Controller on Qualcomm Technologies, Inc
++	  SUN devices.
++
++config SM_VIDEOCC_SUN
++	tristate "SUN Video Clock Controller"
++	help
++	  Support for the SUN Video Clock Controller on Qualcomm Technologies, Inc
++	  SUN devices.
++
++config SM_GPUCC_SUN
++	tristate "SUN GPU Clock Controller"
++	help
++	  Support for the SUN GPU Clock Controller on Qualcomm Technologies, Inc
++	  SUN devices.
++
++config SM_DEBUGCC_SUN
++	tristate "SUN Debug Clock Controller"
++	help
++	  Support for the SUN Debug Clock Controller on Qualcomm Technologies, Inc
++	  SUN devices.
++
++config SM_EVACC_SUN
++	tristate "SUN EVA Clock Controller"
++	help
++	  Support for the SUN EVA Clock Controller on Qualcomm Technologies, Inc
++	  SUN devices.
++
++config SM_CAMBISTMCLKCC_SUN
++	tristate "SUN CAMBISTM Clock Controller"
++	help
++	  Support for the SUN CAMBISTM Clock Controller on Qualcomm Technologies, Inc
++	  SUN devices.
++
++config SM_TCSRCC_SUN
++	tristate "SUN TCSR Clock Controller"
++	help
++	  Support for the SUN TCSR Clock Controller on Qualcomm Technologies, Inc
++	  SUN devices.
++
++
++
++
++
+diff --git a/drivers/clk/qcom/Makefile b/drivers/clk/qcom/Makefile
+index 8051d481c..6bc04fb55 100644
+--- a/drivers/clk/qcom/Makefile
++++ b/drivers/clk/qcom/Makefile
+@@ -2,6 +2,8 @@
+ obj-$(CONFIG_COMMON_CLK_QCOM) += clk-qcom.o
+ 
+ clk-qcom-y += common.o
++clk-qcom-y += vdd-class.o
++clk-qcom-y += clk-debug.o
+ clk-qcom-y += clk-regmap.o
+ clk-qcom-y += clk-alpha-pll.o
+ clk-qcom-y += clk-pll.o
+@@ -189,3 +191,14 @@ obj-$(CONFIG_SPMI_PMIC_CLKDIV) += clk-spmi-pmic-div.o
+ obj-$(CONFIG_KPSS_XCC) += kpss-xcc.o
+ obj-$(CONFIG_QCOM_HFPLL) += hfpll.o
+ obj-$(CONFIG_KRAITCC) += krait-cc.o
++obj-$(CONFIG_SM_GCC_SUN) += gcc-sun.o
++obj-$(CONFIG_SM_CAMCC_SUN) += camcc-sun.o
++obj-$(CONFIG_SM_DISPCC_SUN) += dispcc-sun.o
++obj-$(CONFIG_SM_VIDEOCC_SUN) += videocc-sun.o
++obj-$(CONFIG_SM_GPUCC_SUN) += gpucc-sun.o
++obj-$(CONFIG_SM_DEBUGCC_SUN) += debugcc-sun.o
++obj-$(CONFIG_SM_EVACC_SUN) += evacc-sun.o
++obj-$(CONFIG_SM_CAMBISTMCLKCC_SUN) += cambistmclkcc-sun.o
++obj-$(CONFIG_SM_TCSRCC_SUN) += tcsrcc-sun.o
++obj-y += clk-dummy.o
++obj-$(CONFIG_QCOM_GDSC_REGULATOR) += gdsc-regulator.o
+diff --git a/drivers/clk/qcom/clk-alpha-pll.h b/drivers/clk/qcom/clk-alpha-pll.h
+index 0903a05b1..c17a21f0c 100644
+--- a/drivers/clk/qcom/clk-alpha-pll.h
++++ b/drivers/clk/qcom/clk-alpha-pll.h
+@@ -31,6 +31,10 @@ enum {
+ 	CLK_ALPHA_PLL_TYPE_TAYCAN_ELU,
+ 	CLK_ALPHA_PLL_TYPE_TAYCAN_EKO_T = CLK_ALPHA_PLL_TYPE_TAYCAN_ELU,
+ 	CLK_ALPHA_PLL_TYPE_RIVIAN_EVO,
++	/* GT7 Pro 6.18 port: the 6.12 tree has a separate enum value for this
++	 * variant, but its clk_alpha_pll_regs[] entry is byte-for-byte the same
++	 * as RIVIAN_EVO (verified in clk-alpha-pll.c), so it aliases. */
++	CLK_ALPHA_PLL_TYPE_RIVIAN_ELU = CLK_ALPHA_PLL_TYPE_RIVIAN_EVO,
+ 	CLK_ALPHA_PLL_TYPE_DEFAULT_EVO,
+ 	CLK_ALPHA_PLL_TYPE_BRAMMO_EVO,
+ 	CLK_ALPHA_PLL_TYPE_STROMER,
+@@ -159,6 +163,9 @@ struct alpha_pll_config {
+ 	u32 status_val;
+ 	u32 status_mask;
+ 	u32 lock_det;
++	/* GT7 Pro 6.18 port: present in the 6.6 and 6.12 trees. */
++	u32 cal_l;
++	u32 cal_l_ringosc;
+ };
+ 
+ extern const struct clk_ops clk_alpha_pll_ops;
+@@ -248,4 +255,13 @@ void clk_regera_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
+ 			     const struct alpha_pll_config *config);
+ void qcom_clk_alpha_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap);
+ 
++
++/* GT7 Pro 6.18 port: from the 6.12 tree. */
++#define clk_alpha_pll_rivian_elu_ops clk_alpha_pll_rivian_evo_ops
++#define clk_rivian_elu_pll_configure clk_rivian_evo_pll_configure
++
+ #endif
++
++/* GT7 Pro 6.18 port. */
++#define DISABLE_TO_OFF		BIT(5)
++#define ENABLE_IN_PREPARE	BIT(6)
+diff --git a/drivers/clk/qcom/clk-branch.c b/drivers/clk/qcom/clk-branch.c
+index 0f10090d4..0f9d3f680 100644
+--- a/drivers/clk/qcom/clk-branch.c
++++ b/drivers/clk/qcom/clk-branch.c
+@@ -12,6 +12,7 @@
+ #include <linux/clk-provider.h>
+ #include <linux/regmap.h>
+ 
++#include <linux/clk.h>
+ #include "clk-branch.h"
+ 
+ static bool clk_branch_in_hwcg_mode(const struct clk_branch *br)
+@@ -198,3 +199,76 @@ const struct clk_ops clk_branch2_prepare_ops = {
+ 	.is_prepared = clk_is_enabled_regmap,
+ };
+ EXPORT_SYMBOL_GPL(clk_branch2_prepare_ops);
++
++/* ---- 以下三个 ops 从 oplus-platform 移植（6.18 上游没有）---- */
++
++static unsigned long clk_branch2_hw_ctl_recalc_rate(struct clk_hw *hw,
++		unsigned long parent_rate)
++{
++	return parent_rate;
++}
++
++static int clk_branch2_hw_ctl_determine_rate(struct clk_hw *hw,
++		struct clk_rate_request *req)
++{
++	struct clk_hw *clkp;
++
++	clkp = clk_hw_get_parent(hw);
++	if (!clkp)
++		return -EINVAL;
++
++	req->best_parent_hw = clkp;
++	req->best_parent_rate = clk_round_rate(clkp->clk, req->rate);
++
++	return 0;
++}
++
++static int clk_branch2_hw_ctl_enable(struct clk_hw *hw)
++{
++	struct clk_hw *parent = clk_hw_get_parent(hw);
++
++	/* The parent branch clock should have been prepared prior to this. */
++	if (!parent || (parent && !clk_hw_is_prepared(parent)))
++		return -EINVAL;
++
++	return clk_enable_regmap(hw);
++}
++
++static void clk_branch2_hw_ctl_disable(struct clk_hw *hw)
++{
++	struct clk_hw *parent = clk_hw_get_parent(hw);
++
++	if (!parent)
++		return;
++
++	clk_disable_regmap(hw);
++}
++
++const struct clk_ops clk_branch2_hw_ctl_ops = {
++	.enable = clk_branch2_hw_ctl_enable,
++	.disable = clk_branch2_hw_ctl_disable,
++	.is_enabled = clk_is_enabled_regmap,
++	.recalc_rate = clk_branch2_hw_ctl_recalc_rate,
++	.determine_rate = clk_branch2_hw_ctl_determine_rate,
++};
++EXPORT_SYMBOL_GPL(clk_branch2_hw_ctl_ops);
++
++static int clk_branch2_force_off_enable(struct clk_hw *hw)
++{
++	/* 强制关闭的 branch 永远不允许打开 */
++	return 0;
++}
++
++const struct clk_ops clk_branch2_force_off_ops = {
++	.enable = clk_branch2_force_off_enable,
++	.disable = clk_branch2_disable,
++	.is_enabled = clk_is_enabled_regmap,
++};
++EXPORT_SYMBOL_GPL(clk_branch2_force_off_ops);
++
++const struct clk_ops clk_branch2_crm_ops = {
++	.enable = clk_branch2_enable,
++	.disable = clk_branch2_disable,
++	.is_enabled = clk_is_enabled_regmap,
++};
++EXPORT_SYMBOL_GPL(clk_branch2_crm_ops);
+diff --git a/drivers/clk/qcom/clk-branch.h b/drivers/clk/qcom/clk-branch.h
+index 292756435..7b68e49b7 100644
+--- a/drivers/clk/qcom/clk-branch.h
++++ b/drivers/clk/qcom/clk-branch.h
+@@ -53,6 +53,10 @@ struct clk_mem_branch {
+ 	u32	mem_ack_reg;
+ 	u32	mem_enable_ack_mask;
+ 	struct clk_branch branch;
++	/* GT7 Pro 6.18 port. */
++	u32	mem_enable_mask;
++	/* GT7 Pro 6.18 port: from the 6.12 tree. */
++	bool	mem_enable_inverted;
+ };
+ 
+ /* Branch clock common bits for HLOS-owned clocks */
+@@ -106,10 +110,14 @@ static inline void qcom_branch_set_clk_en(struct regmap *regmap, u32 cbcr)
+ 
+ extern const struct clk_ops clk_branch_ops;
+ extern const struct clk_ops clk_branch2_ops;
++/* GT7 Pro 6.18 port: present in 6.6 and 6.12, used by the sun drivers. */
+ extern const struct clk_ops clk_branch_simple_ops;
+ extern const struct clk_ops clk_branch2_aon_ops;
+ extern const struct clk_ops clk_branch2_mem_ops;
+ extern const struct clk_ops clk_branch2_prepare_ops;
++extern const struct clk_ops clk_branch2_hw_ctl_ops;
++extern const struct clk_ops clk_branch2_force_off_ops;
++extern const struct clk_ops clk_branch2_crm_ops;
+ 
+ #define to_clk_branch(_hw) \
+ 	container_of(to_clk_regmap(_hw), struct clk_branch, clkr)
+diff --git a/drivers/clk/qcom/clk-rcg.h b/drivers/clk/qcom/clk-rcg.h
+index 4fbdf4880..a024c0941 100644
+--- a/drivers/clk/qcom/clk-rcg.h
++++ b/drivers/clk/qcom/clk-rcg.h
+@@ -167,6 +167,15 @@ struct clk_rcg2 {
+ 	u8			hid_width;
+ 	u8			safe_src_index;
+ 	const struct parent_map	*parent_map;
++	/*
++	 * GT7 Pro 6.18 port: the SM8750 (sun) clock drivers come from the 6.12
++	 * and 6.6 trees, which carry these fields; 6.18 replaced flags with the
++	 * hw_clk_ctrl bool.  Both are kept: the 6.18 drivers set hw_clk_ctrl,
++	 * the sun drivers set flags.
++	 */
++	unsigned long		configured_freq;
++	unsigned long		current_freq;
++	bool			enable_safe_config;
+ 	union {
+ 		const struct freq_tbl		*freq_tbl;
+ 		const struct freq_multi_tbl	*freq_multi_tbl;
+@@ -174,7 +183,9 @@ struct clk_rcg2 {
+ 	struct clk_regmap	clkr;
+ 	u8			cfg_off;
+ 	u32			parked_cfg;
++	u8			flags;
+ 	bool			hw_clk_ctrl;
++	bool			freq_populated;
+ };
+ 
+ #define to_clk_rcg2(_hw) container_of(to_clk_regmap(_hw), struct clk_rcg2, clkr)
+@@ -189,6 +200,7 @@ struct clk_rcg2_gfx3d {
+ 	container_of(to_clk_rcg2(_hw), struct clk_rcg2_gfx3d, rcg)
+ 
+ extern const struct clk_ops clk_rcg2_ops;
++/* GT7 Pro 6.18 port. */
+ extern const struct clk_ops clk_rcg2_gp_ops;
+ extern const struct clk_ops clk_rcg2_floor_ops;
+ extern const struct clk_ops clk_rcg2_fm_ops;
+@@ -215,3 +227,7 @@ extern int qcom_cc_register_rcg_dfs(struct regmap *regmap,
+ 				    const struct clk_rcg_dfs_data *rcgs,
+ 				    size_t len);
+ #endif
++
++/* GT7 Pro 6.18 port. */
++#define HW_CLK_CTRL_MODE	BIT(1)
++#define DFS_SUPPORT		BIT(2)
+diff --git a/drivers/clk/qcom/clk-regmap.c b/drivers/clk/qcom/clk-regmap.c
+index 92ac4e0d7..878a5f036 100644
+--- a/drivers/clk/qcom/clk-regmap.c
++++ b/drivers/clk/qcom/clk-regmap.c
+@@ -1,14 +1,20 @@
+ // SPDX-License-Identifier: GPL-2.0
+ /*
+- * Copyright (c) 2014, The Linux Foundation. All rights reserved.
++ * Copyright (c) 2014, 2019-2021 The Linux Foundation. All rights reserved.
++ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+  */
+ 
+ #include <linux/device.h>
+ #include <linux/clk-provider.h>
+ #include <linux/regmap.h>
+ #include <linux/export.h>
++#include <linux/pm_runtime.h>
+ 
+ #include "clk-regmap.h"
++#include "clk-debug.h"
++
++static LIST_HEAD(clk_regmap_list);
++static DEFINE_SPINLOCK(clk_regmap_lock);
+ 
+ /**
+  * clk_is_enabled_regmap - standard is_enabled() for regmap users
+@@ -84,6 +90,182 @@ void clk_disable_regmap(struct clk_hw *hw)
+ }
+ EXPORT_SYMBOL_GPL(clk_disable_regmap);
+ 
++/**
++ * clk_pre_change_regmap() - standard pre_change call back for regmap clks
++ *
++ * @hw: clk to operate on
++ * @cur_rate: current rate of the clk
++ * @new_rate: new rate about to be set for the clk
++ *
++ * Finds new vdd level corresponding to new rate and update vdd_level
++ * cache if new_vdd_level is greater than vdd_level. If clock is prepared
++ * then update existing vdd vote.
++ *
++ * Returns 0 on success, -EERROR otherwise.
++ */
++int clk_pre_change_regmap(struct clk_hw *hw, unsigned long cur_rate,
++			unsigned long new_rate)
++{
++	struct clk_regmap *rclk = to_clk_regmap(hw);
++	int vdd_level = rclk->vdd_data.vdd_level;
++	int new_vdd_level;
++	int ret = 0;
++
++	if (!rclk->vdd_data.rate_max)
++		return 0;
++
++	new_vdd_level = clk_find_vdd_level(hw, &rclk->vdd_data, new_rate);
++	if (new_vdd_level < 0)
++		return new_vdd_level;
++
++	if (new_vdd_level <= vdd_level)
++		return 0;
++
++	if (clk_hw_is_prepared(hw)) {
++		ret = clk_vote_vdd_level(&rclk->vdd_data, new_vdd_level);
++		if (ret)
++			return ret;
++
++		clk_unvote_vdd_level(&rclk->vdd_data, vdd_level);
++	}
++
++	rclk->vdd_data.vdd_level = new_vdd_level;
++
++	return 0;
++}
++EXPORT_SYMBOL(clk_pre_change_regmap);
++
++/**
++ * clk_post_change_regmap() - standard post_change call back for regmap clks
++ *
++ * @hw: clk to operate on
++ * @old_rate: previous rate of the clk
++ * @cur_rate: current rate of the recently changed clk
++ *
++ * Finds new vdd level corresponding to current rate and update vdd_level
++ * cache if cur_vdd_level is less than vdd_level. If clock is prepared
++ * then update existing vdd vote.
++ *
++ * Returns 0 on success, -EERROR otherwise.
++ */
++int clk_post_change_regmap(struct clk_hw *hw, unsigned long old_rate,
++			unsigned long cur_rate)
++{
++	struct clk_regmap *rclk = to_clk_regmap(hw);
++	int vdd_level = rclk->vdd_data.vdd_level;
++	int cur_vdd_level;
++	int ret = 0;
++
++	if (!rclk->vdd_data.rate_max)
++		return 0;
++
++	cur_vdd_level = clk_find_vdd_level(hw, &rclk->vdd_data, cur_rate);
++	if (cur_vdd_level < 0)
++		return cur_vdd_level;
++
++	if (cur_vdd_level >= vdd_level)
++		return 0;
++
++	if (clk_hw_is_prepared(hw)) {
++		ret = clk_vote_vdd_level(&rclk->vdd_data, cur_vdd_level);
++		if (ret)
++			return ret;
++
++		clk_unvote_vdd_level(&rclk->vdd_data, vdd_level);
++	}
++
++	rclk->vdd_data.vdd_level = cur_vdd_level;
++
++	return 0;
++}
++EXPORT_SYMBOL(clk_post_change_regmap);
++
++/**
++ * clk_prepare_regmap() - standard prepare call back for regmap clks
++ *
++ * @hw: clk to operate on
++ *
++ * Prepare the clock by updating the vdd_level to level required by
++ * the current rate of the clock if it hasn't been initialized before.
++ * Vdd_level and level required by current clock rate mismatches can
++ * occur due to error cases and upon initial clock registration
++ * if the clock becomes an orphan and is later reparented.
++ *
++ * Returns 0 on success, -EERROR otherwise.
++ */
++int clk_prepare_regmap(struct clk_hw *hw)
++{
++	struct clk_regmap *rclk = to_clk_regmap(hw);
++	unsigned long rate = clk_hw_get_rate(hw);
++	int vdd_level;
++
++	if (!rclk->vdd_data.rate_max)
++		return 0;
++
++	vdd_level = clk_find_vdd_level(hw, &rclk->vdd_data, rate);
++	if (vdd_level < 0)
++		return vdd_level;
++
++	if (rclk->vdd_data.vdd_level == 0)
++		rclk->vdd_data.vdd_level = vdd_level;
++
++	WARN(vdd_level > rclk->vdd_data.vdd_level,
++	     "%s level:%d > vdd_level:%d\n", clk_hw_get_name(hw),
++	     vdd_level, rclk->vdd_data.vdd_level);
++
++	return clk_vote_vdd_level(&rclk->vdd_data, rclk->vdd_data.vdd_level);
++}
++EXPORT_SYMBOL(clk_prepare_regmap);
++
++/**
++ * clk_prepare_regmap() - standard prepare call back for regmap clks
++ *
++ * @hw: clk to operate on
++ *
++ * Unprepare the clock by removing the outstanding vdd_level vote.
++ *
++ */
++void clk_unprepare_regmap(struct clk_hw *hw)
++{
++	struct clk_regmap *rclk = to_clk_regmap(hw);
++
++	if (!rclk->vdd_data.rate_max)
++		return;
++
++	clk_unvote_vdd_level(&rclk->vdd_data, rclk->vdd_data.vdd_level);
++}
++EXPORT_SYMBOL(clk_unprepare_regmap);
++
++/**
++ * clk_is_regmap_clk - Checks if clk is a regmap clk
++ *
++ * @hw: clk to check on
++ *
++ * Iterate over maintained clk regmap list to know
++ * if concern clk is regmap
++ *
++ * Returns true on success, false otherwise.
++ */
++bool clk_is_regmap_clk(struct clk_hw *hw)
++{
++	struct clk_regmap *rclk;
++	bool is_regmap_clk = false;
++
++	if (hw) {
++		spin_lock(&clk_regmap_lock);
++		list_for_each_entry(rclk, &clk_regmap_list, list_node) {
++			if (&rclk->hw == hw) {
++				is_regmap_clk = true;
++				break;
++			}
++		}
++		spin_unlock(&clk_regmap_lock);
++	}
++
++	return is_regmap_clk;
++}
++EXPORT_SYMBOL(clk_is_regmap_clk);
++
+ /**
+  * devm_clk_register_regmap - register a clk_regmap clock
+  *
+@@ -93,14 +275,89 @@ EXPORT_SYMBOL_GPL(clk_disable_regmap);
+  * Clocks that use regmap for their register I/O should register their
+  * clk_regmap struct via this function so that the regmap is initialized
+  * and so that the clock is registered with the common clock framework.
++ * Also maintain clk-regmap clks list for providers use.
+  */
+ int devm_clk_register_regmap(struct device *dev, struct clk_regmap *rclk)
+ {
++	const struct clk_ops *ops;
++	int ret;
++
++	rclk->dev = dev;
++
+ 	if (dev && dev_get_regmap(dev, NULL))
+ 		rclk->regmap = dev_get_regmap(dev, NULL);
+ 	else if (dev && dev->parent)
+ 		rclk->regmap = dev_get_regmap(dev->parent, NULL);
+ 
+-	return devm_clk_hw_register(dev, &rclk->hw);
++	if (rclk->flags & QCOM_CLK_IS_CRITICAL || rclk->flags & QCOM_CLK_BOOT_CRITICAL) {
++		ops = rclk->hw.init->ops;
++		if (ops && ops->enable)
++			ops->enable(&rclk->hw);
++
++		if (rclk->flags & QCOM_CLK_IS_CRITICAL)
++			return 0;
++	}
++
++	ret = devm_clk_hw_register(dev, &rclk->hw);
++	if (!ret) {
++		spin_lock(&clk_regmap_lock);
++		list_add(&rclk->list_node, &clk_regmap_list);
++		spin_unlock(&clk_regmap_lock);
++
++		ret = clk_hw_debug_register(dev, &rclk->hw);
++		if (ret)
++			return ret;
++	}
++
++	if (rclk->flags & QCOM_CLK_MINIDUMP_ENABLE)
++		clk_debug_register_minidump(&rclk->hw);
++
++	return 0;
+ }
+ EXPORT_SYMBOL_GPL(devm_clk_register_regmap);
++
++int clk_runtime_get_regmap(struct clk_regmap *rclk)
++{
++	int ret;
++
++	if (rclk->dev->parent && pm_runtime_enabled(rclk->dev->parent)) {
++		ret = pm_runtime_get_sync(rclk->dev->parent);
++		if (ret < 0)
++			return ret;
++	}
++
++	if (pm_runtime_enabled(rclk->dev)) {
++		ret = pm_runtime_get_sync(rclk->dev);
++		if (ret < 0)
++			return ret;
++	}
++
++	return 0;
++}
++EXPORT_SYMBOL(clk_runtime_get_regmap);
++
++void clk_runtime_put_regmap(struct clk_regmap *rclk)
++{
++	if (pm_runtime_enabled(rclk->dev))
++		pm_runtime_put_sync(rclk->dev);
++
++	if (rclk->dev->parent && pm_runtime_enabled(rclk->dev->parent))
++		pm_runtime_put_sync(rclk->dev->parent);
++}
++EXPORT_SYMBOL(clk_runtime_put_regmap);
++
++void clk_restore_critical_clocks(struct device *dev)
++{
++	struct qcom_cc_desc *desc = dev_get_drvdata(dev);
++	struct regmap *regmap = dev_get_regmap(dev, NULL);
++	struct critical_clk_offset *cclks = desc->critical_clk_en;
++	int i;
++
++	if (!regmap)
++		return;
++
++	for (i = 0; i < desc->num_critical_clk; i++)
++		regmap_update_bits(regmap, cclks[i].offset, cclks[i].mask,
++					 cclks[i].mask);
++}
++EXPORT_SYMBOL_GPL(clk_restore_critical_clocks);
+diff --git a/drivers/clk/qcom/clk-regmap.h b/drivers/clk/qcom/clk-regmap.h
+index 14ec659a3..0c4e1eede 100644
+--- a/drivers/clk/qcom/clk-regmap.h
++++ b/drivers/clk/qcom/clk-regmap.h
+@@ -1,13 +1,51 @@
+-/* SPDX-License-Identifier: GPL-2.0 */
+-/* Copyright (c) 2014, The Linux Foundation. All rights reserved. */
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Copyright (c) 2014, 2019-2021, The Linux Foundation. All rights reserved. */
++/* Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries. */
+ 
+ #ifndef __QCOM_CLK_REGMAP_H__
+ #define __QCOM_CLK_REGMAP_H__
+ 
+ #include <linux/clk-provider.h>
++#include <linux/debugfs.h>
++#include "vdd-class.h"
++#include <soc/qcom/crm.h>
+ 
+ struct regmap;
+ 
++/**
++ * struct clk_regmap_ops - Operations for clk_regmap.
++ *
++ * @list_registers: Queries the hardware to get the current register contents.
++ *		    This callback is optional.
++ *
++ * @list_rate:  On success, return the nth supported frequency for a given
++ *		clock that is below rate_max. Return -ENXIO in case there is
++ *		no frequency table.
++ *
++ * @set_flags: Set custom flags which deal with hardware specifics. Returns 0
++ *		on success, error otherwise.
++ *
++ * @calc_pll: On success returns pll output frequency. Returns 0
++ *		on success, error otherwise.
++ * @set_crm_rate: Set crmc/crmb clk frequency. Returns 0
++ *		on success, error otherwise.
++ * @set_crmb_rate: Set crmb clk frequency in ab, ib terms. Returns 0
++ *		on success, error otherwise.
++ */
++struct clk_regmap_ops {
++	void	(*list_registers)(struct seq_file *f,
++				  struct clk_hw *hw);
++	long	(*list_rate)(struct clk_hw *hw, unsigned int n,
++			     unsigned long rate_max);
++	int	(*set_flags)(struct clk_hw *clk, unsigned long flags);
++	unsigned long	(*calc_pll)(struct clk_hw *hw, u32 l, u64 a);
++	unsigned long	(*set_crm_rate)(struct clk_hw *hw, enum crm_drv_type client_type,
++					u32 client_idx, u32 pwr_st, unsigned long rate);
++	unsigned long	(*set_crmb_rate)(struct clk_hw *hw, enum crm_drv_type client_type,
++					 u32 client_idx, u32 resource_idx, u32 pwr_st,
++					 u32 ab_rate, u32 ib_rate);
++};
++
+ /**
+  * struct clk_regmap - regmap supporting clock
+  * @hw:		handle between common and hardware-specific interfaces
+@@ -16,13 +54,29 @@ struct regmap;
+  * @enable_mask: mask when using regmap enable/disable ops
+  * @enable_is_inverted: flag to indicate set enable_mask bits to disable
+  *                      when using clock_enable_regmap and friends APIs.
++ * @vdd_data:	struct containing vdd-class data for this clock
++ * @ops: operations this clk_regmap supports
++ * @crm: clk crm regmap
+  */
++
+ struct clk_regmap {
+ 	struct clk_hw hw;
+ 	struct regmap *regmap;
+ 	unsigned int enable_reg;
+ 	unsigned int enable_mask;
+ 	bool enable_is_inverted;
++	struct clk_vdd_class_data vdd_data;
++	struct clk_regmap_ops *ops;
++	struct list_head list_node;
++	struct device *dev;
++	struct clk_crm *crm;
++	u8 crm_vcd;
++	u8 crm_base_node;
++	u8 crm_num_node;
++#define QCOM_CLK_IS_CRITICAL BIT(0)
++#define QCOM_CLK_BOOT_CRITICAL BIT(1)
++#define QCOM_CLK_MINIDUMP_ENABLE BIT(2)
++	unsigned long flags;
+ };
+ 
+ static inline struct clk_regmap *to_clk_regmap(struct clk_hw *hw)
+@@ -33,6 +87,22 @@ static inline struct clk_regmap *to_clk_regmap(struct clk_hw *hw)
+ int clk_is_enabled_regmap(struct clk_hw *hw);
+ int clk_enable_regmap(struct clk_hw *hw);
+ void clk_disable_regmap(struct clk_hw *hw);
++int clk_prepare_regmap(struct clk_hw *hw);
++void clk_unprepare_regmap(struct clk_hw *hw);
++int clk_pre_change_regmap(struct clk_hw *hw, unsigned long cur_rate,
++			unsigned long new_rate);
++int clk_post_change_regmap(struct clk_hw *hw, unsigned long old_rate,
++			unsigned long cur_rate);
+ int devm_clk_register_regmap(struct device *dev, struct clk_regmap *rclk);
++bool clk_is_regmap_clk(struct clk_hw *hw);
++
++int clk_runtime_get_regmap(struct clk_regmap *rclk);
++void clk_runtime_put_regmap(struct clk_regmap *rclk);
++void clk_restore_critical_clocks(struct device *dev);
++
++struct clk_register_data {
++	char *name;
++	u32 offset;
++};
+ 
+ #endif
+diff --git a/drivers/clk/qcom/clk-rpmh.c b/drivers/clk/qcom/clk-rpmh.c
+index 63c38cb47..c902b1e40 100644
+--- a/drivers/clk/qcom/clk-rpmh.c
++++ b/drivers/clk/qcom/clk-rpmh.c
+@@ -1013,6 +1013,7 @@ static const struct of_device_id clk_rpmh_match_table[] = {
+ 	{ .compatible = "qcom,sm8550-rpmh-clk", .data = &clk_rpmh_sm8550},
+ 	{ .compatible = "qcom,sm8650-rpmh-clk", .data = &clk_rpmh_sm8650},
+ 	{ .compatible = "qcom,sm8750-rpmh-clk", .data = &clk_rpmh_sm8750},
++	{ .compatible = "qcom,sun-rpmh-clk", .data = &clk_rpmh_sm8750},
+ 	{ .compatible = "qcom,x1e80100-rpmh-clk", .data = &clk_rpmh_x1e80100},
+ 	{ }
+ };
+diff --git a/drivers/clk/qcom/common.c b/drivers/clk/qcom/common.c
+index eec369d21..f42b657db 100644
+--- a/drivers/clk/qcom/common.c
++++ b/drivers/clk/qcom/common.c
+@@ -466,3 +466,15 @@ EXPORT_SYMBOL_GPL(qcom_cc_probe_by_index);
+ 
+ MODULE_LICENSE("GPL v2");
+ MODULE_DESCRIPTION("QTI Common Clock module");
++
++/*
++ * 厂商扩展：时钟控制器 sync_state。
++ * 6.18 上游没有这个函数，这里给一个最小实现——只记录日志。
++ * sync_state 本身是省电优化（无人使用时降频/关断），跳过不影响开机。
++ */
++void qcom_cc_sync_state(struct device *dev, const struct qcom_cc_desc *desc)
++{
++	(void)desc;
++	dev_info(dev, "sync_state (stub)\n");
++}
++EXPORT_SYMBOL(qcom_cc_sync_state);
+diff --git a/drivers/clk/qcom/common.h b/drivers/clk/qcom/common.h
+index 953c91f7b..a83943ea8 100644
+--- a/drivers/clk/qcom/common.h
++++ b/drivers/clk/qcom/common.h
+@@ -4,6 +4,8 @@
+ #ifndef __QCOM_CLK_COMMON_H__
+ #define __QCOM_CLK_COMMON_H__
+ 
++#include <linux/reset-controller.h>
++
+ struct platform_device;
+ struct regmap_config;
+ struct clk_regmap;
+@@ -35,9 +37,18 @@ struct qcom_cc_driver_data {
+ 	void (*clk_regs_configure)(struct device *dev, struct regmap *regmap);
+ };
+ 
++/* GT7 Pro 6.18 port: from the 6.12 tree, used by clk-regmap.c. */
++struct critical_clk_offset {
++	unsigned int offset;
++	unsigned int mask;
++};
++
+ struct qcom_cc_desc {
+ 	const struct regmap_config *config;
+ 	struct clk_regmap **clks;
++	/* GT7 Pro 6.18 port: from the 6.12 tree. */
++	struct critical_clk_offset *critical_clk_en;
++	size_t num_critical_clk;
+ 	size_t num_clks;
+ 	const struct qcom_reset_map *resets;
+ 	size_t num_resets;
+@@ -45,6 +56,9 @@ struct qcom_cc_desc {
+ 	size_t num_gdscs;
+ 	struct clk_hw **clk_hws;
+ 	size_t num_clk_hws;
++	/* GT7 Pro 6.18 port: present in the 6.6 and 6.12 trees. */
++	struct clk_vdd_class **clk_regulators;
++	size_t num_clk_regulators;
+ 	const struct qcom_icc_hws_data *icc_hws;
+ 	size_t num_icc_hws;
+ 	unsigned int icc_first_node_id;
+@@ -89,4 +103,55 @@ extern int qcom_cc_probe(struct platform_device *pdev,
+ extern int qcom_cc_probe_by_index(struct platform_device *pdev, int index,
+ 				  const struct qcom_cc_desc *desc);
+ 
++
++/* GT7 Pro 6.18 port: present in the 6.6 and 6.12 trees. */
++void qcom_cc_sync_state(struct device *dev, const struct qcom_cc_desc *desc);
++
++/* GT7 Pro 6.18 port: from the 6.12 tree, used by the sun drivers. */
++
++/* GT7 Pro 6.18 port: from the 6.12 tree, used by struct clk_crm. */
++/* GT7 Pro 6.18 port: from the 6.12 tree. */
++extern const struct clk_ops clk_dummy_ops;
++
++struct clk_dummy {
++	struct clk_hw hw;
++	struct reset_controller_dev reset;
++	unsigned long rrate;
++};
++
++struct crm_regs {
++	u32 cfg_rcgr;
++	u32 l_val;
++	u32 curr_perf;
++};
++
++struct crm_offsets {
++	u32 vcd;
++	u32 level;
++};
++
++struct clk_crm {
++	const char *name;
++	struct regmap *regmap_crmc;
++	const struct device *dev;
++	struct crm_regs regs;
++	struct crm_offsets offsets;
++	bool initialized;
++	u8 num_perf_ol;
++	u8 client_idx;
++};
++
++/* GT7 Pro 6.18 port: from the 6.12 tree (clk-pm.c). */
++struct qcom_cc_desc;
++int qcom_cc_runtime_init(struct platform_device *pdev,
++			 const struct qcom_cc_desc *desc);
++int qcom_cc_runtime_suspend(struct device *dev);
++int qcom_cc_runtime_resume(struct device *dev);
++
++/* GT7 Pro 6.18 port: from the 6.12 tree. */
++static inline const char *qcom_clk_hw_get_name(const struct clk_hw *hw)
++{
++	return clk_hw_get_name(hw);
++}
++
+ #endif
+diff --git a/drivers/clk/qcom/gdsc.h b/drivers/clk/qcom/gdsc.h
+index dd843e86c..5126bdf70 100644
+--- a/drivers/clk/qcom/gdsc.h
++++ b/drivers/clk/qcom/gdsc.h
+@@ -99,3 +99,6 @@ static inline int gdsc_register(struct gdsc_desc *desc,
+ static inline void gdsc_unregister(struct gdsc_desc *desc) {};
+ #endif /* CONFIG_QCOM_GDSC */
+ #endif /* __QCOM_GDSC_H__ */
++
++/* GT7 Pro 6.18 port: from the 6.12 tree. */
++#define SKIP_DIS	BIT(10)
+diff --git a/include/dt-bindings/clock/qcom,rpmh.h b/include/dt-bindings/clock/qcom,rpmh.h
+index 0a7d1be0d..f07e92939 100644
+--- a/include/dt-bindings/clock/qcom,rpmh.h
++++ b/include/dt-bindings/clock/qcom,rpmh.h
+@@ -33,5 +33,9 @@
+ #define RPMH_HWKM_CLK				24
+ #define RPMH_QLINK_CLK				25
+ #define RPMH_QLINK_CLK_A			26
++#define RPMH_CXO_PAD_CLK				27
++#define RPMH_CXO_PAD_CLK_A				28
++#define RPMH_LN_BB_CLK4					29
++#define RPMH_LN_BB_CLK4_A				30
+ 
+ #endif

@@ -1,0 +1,355 @@
+diff --git a/drivers/ufs/core/ufshcd.c b/drivers/ufs/core/ufshcd.c
+index 4678fdf93..641a68a78 100644
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -30,6 +30,7 @@
+ #include <scsi/scsi_eh.h>
+ #include <ufs/ufs.h>
+ #include "ufshcd-priv.h"
++
+ #include <ufs/ufs_quirks.h>
+ #include <ufs/unipro.h>
+ #include "ufs-sysfs.h"
+@@ -9416,8 +9417,9 @@ static void ufshcd_async_scan(void *data, async_cookie_t cookie)
+ 	ret = ufshcd_probe_hba(hba, true);
+ 	ufshcd_process_probe_result(hba, probe_start, ret);
+ 	up(&hba->host_sem);
+-	if (ret)
++	if (ret) {
+ 		goto out;
++	}
+ 
+ 	/* Probe and add UFS logical units  */
+ 	ret = ufshcd_add_lus(hba);
+@@ -9655,8 +9657,13 @@ static int ufshcd_init_vreg(struct ufs_hba *hba)
+ static int ufshcd_init_hba_vreg(struct ufs_hba *hba)
+ {
+ 	struct ufs_vreg_info *info = &hba->vreg_info;
++	int ret;
+ 
+-	return ufshcd_get_vreg(hba->dev, info->vdd_hba);
++	ret = ufshcd_get_vreg(hba->dev, info->vdd_hba);
++	if (ret) {
++	} else {
++	}
++	return ret;
+ }
+ 
+ static int ufshcd_setup_clocks(struct ufs_hba *hba, bool on)
+diff --git a/drivers/ufs/host/Kconfig b/drivers/ufs/host/Kconfig
+index 48ee7e9b6..d4dd75dbb 100644
+--- a/drivers/ufs/host/Kconfig
++++ b/drivers/ufs/host/Kconfig
+@@ -155,3 +155,84 @@ config SCSI_UFS_ROCKCHIP
+ 
+ 	  Select this if you have UFS controller on Rockchip chipset.
+ 	  If unsure, say N.
++
++# 6.18 port: 欧加 UFS 特性（UFSFEATURE/TW/HID/RingBuffer）
++config UFSFEATURE
++	bool "UFS feature activate"
++	depends on SCSI_UFSHCD
++	help
++	  UFS feature activate such as tw, hid and etc.
++config UFSTW
++	bool "UFS Turbo Write support"
++	depends on SCSI_UFSHCD && UFSFEATURE
++	help
++	  UFS TW Feature Enable
++
++config UFSTW_DEBUG
++	bool "TW Debug Log Enable"
++	depends on SCSI_UFSHCD && UFSFEATURE && UFSTW
++	default n
++	help
++	  UFS TW Debug Enable (dmesg log[=if set debug sysfs] & BLK_TRACE msg)
++
++config UFSTW_IGNORE_GUARANTEE_BIT
++	bool "Ignore UFS Turbo Write Life Time Guarantee bit for POC"
++	default n
++	depends on SCSI_UFSHCD && UFSFEATURE && UFSTW
++	help
++	  ignore the guarantee bit[31] of dTurboWriteBufferLifeTimeEst for PoC
++
++config UFSTW_BOOT_ENABLED
++	bool "Turbo Write enabled at boot time"
++	default y
++	depends on SCSI_UFSHCD && UFSFEATURE && UFSTW
++	help
++	  fTurboWriteEn and fTurboWriteBufferFlushDuringHibnerEnter flags
++	  are enabled at boot time.
++
++config UFSTW_RESTORE_WB
++	bool "Restore Write Booster for unsupported TW version"
++	default y
++	depends on SCSI_UFSHCD && UFSFEATURE && UFSTW
++	help
++	  Restoring Write Booster when TW initialization is failed.
++
++config UFSHID
++	bool "UFS Host Initiated Defrag support"
++	depends on SCSI_UFSHCD && UFSFEATURE
++	help
++	  UFS HID Feature Enable
++
++config UFSHID_POC
++	bool "UFSHID_POC test"
++	depends on SCSI_UFSHCD && UFSFEATURE && UFSHID
++	help
++	  UFS HID POC test
++	  1. block to enter suspend state
++	  2. auto_hibern8 enable/disable (HCI)
++	  3. set flag bDefragOperation
++	  4. debug msg enable (default : disable)
++config UFSRINGBUF
++	bool "UFS RingBuffer support"
++	depends on SCSI_UFSHCD && UFSFEATURE
++	help
++	  UFS RingBuffer Feature Enable
++
++config UFSRINGBUF_POC
++	bool "UFS RingBuffer POC test"
++	depends on SCSI_UFSHCD && UFSFEATURE && UFSRINGBUF
++	help
++	  UFS RingBuffer POC test
++	  1. set default vendor_signature & vendor_parameter for test
++	  2. Set custom vender_parameter
++config SCSI_UFS_CRYPTO_QTI
++	tristate "UFS Crypto Engine Support for QCOM Hardware Wrapped Keys"
++	depends on SCSI_UFS_CRYPTO && SCSI_UFS_QCOM && QCOM_INLINE_CRYPTO_ENGINE
++	help
++	  Enable Crypto Engine Support in UFS for QCOM chipsets supporting
++	  wrapped keys. This is explicitly required until wrapped keys support
++	  for QCOM chipsets is part of Linux upstream.
++
++	  Select this to enable QCOM Hardware Wrapped Key support for the
++	  ICE hardware.
++
+diff --git a/drivers/ufs/host/Makefile b/drivers/ufs/host/Makefile
+index 2f97feb5d..9b2c31f0c 100644
+--- a/drivers/ufs/host/Makefile
++++ b/drivers/ufs/host/Makefile
+@@ -3,7 +3,14 @@
+ obj-$(CONFIG_SCSI_UFS_DWC_TC_PCI) += tc-dwc-g210-pci.o ufshcd-dwc.o tc-dwc-g210.o
+ obj-$(CONFIG_SCSI_UFS_DWC_TC_PLATFORM) += tc-dwc-g210-pltfrm.o ufshcd-dwc.o tc-dwc-g210.o
+ obj-$(CONFIG_SCSI_UFS_CDNS_PLATFORM) += cdns-pltfrm.o
+-obj-$(CONFIG_SCSI_UFS_QCOM) += ufs-qcom.o
++# 6.18 port: 欧加把 qcom 主机驱动做成复合模块 ufs_qcom.ko，带 TW/HID/RingBuffer 特性
++obj-$(CONFIG_SCSI_UFS_QCOM) += ufs_qcom.o
++ufs_qcom-y += ufs-qcom.o
++ufs_qcom-$(CONFIG_UFSFEATURE) += ufsfeature.o ufsfeature-mimic.o
++ufs_qcom-$(CONFIG_UFSTW) += ufstw.o
++ufs_qcom-$(CONFIG_UFSHID) += ufshid.o
++ufs_qcom-$(CONFIG_UFSRINGBUF) += ufsringbuf.o
++obj-$(CONFIG_SCSI_UFS_CRYPTO_QTI) += ufshcd-crypto-qti.o
+ obj-$(CONFIG_SCSI_UFS_EXYNOS) += ufs-exynos.o
+ obj-$(CONFIG_SCSI_UFSHCD_PCI) += ufshcd-pci.o
+ obj-$(CONFIG_SCSI_UFSHCD_PLATFORM) += ufshcd-pltfrm.o
+diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
+index a80c69984..cb6ba2e64 100644
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -4,6 +4,8 @@
+  */
+ 
+ #include <linux/acpi.h>
++
++
+ #include <linux/clk.h>
+ #include <linux/cleanup.h>
+ #include <linux/delay.h>
+@@ -1469,14 +1471,20 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
+ 	int ret;
+ 
+ 	host->icc_ddr = devm_of_icc_get(dev, "ufs-ddr");
+-	if (IS_ERR(host->icc_ddr))
+-		return dev_err_probe(dev, PTR_ERR(host->icc_ddr),
++	if (IS_ERR(host->icc_ddr)) {
++		long e = PTR_ERR(host->icc_ddr);
++
++		return dev_err_probe(dev, e,
+ 				    "failed to acquire interconnect path\n");
++	}
+ 
+ 	host->icc_cpu = devm_of_icc_get(dev, "cpu-ufs");
+-	if (IS_ERR(host->icc_cpu))
+-		return dev_err_probe(dev, PTR_ERR(host->icc_cpu),
++	if (IS_ERR(host->icc_cpu)) {
++		long e = PTR_ERR(host->icc_cpu);
++
++		return dev_err_probe(dev, e,
+ 				    "failed to acquire interconnect path\n");
++	}
+ 
+ 	/*
+ 	 * Set Maximum bandwidth vote before initializing the UFS controller and
+@@ -1509,6 +1517,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
+ 	struct ufs_clk_info *clki;
+ 	const struct ufs_qcom_drvdata *drvdata = of_device_get_match_data(hba->dev);
+ 
++	do { } while (0);
+ 	host = devm_kzalloc(dev, sizeof(*host), GFP_KERNEL);
+ 	if (!host)
+ 		return -ENOMEM;
+@@ -1520,6 +1529,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
+ 	/* Setup the optional reset control of HCI */
+ 	host->core_reset = devm_reset_control_get_optional(hba->dev, "rst");
+ 	if (IS_ERR(host->core_reset)) {
++		do { } while (0);
+ 		err = dev_err_probe(dev, PTR_ERR(host->core_reset),
+ 				    "Failed to get reset control\n");
+ 		goto out_variant_clear;
+@@ -1533,19 +1543,23 @@ static int ufs_qcom_init(struct ufs_hba *hba)
+ 	err = devm_reset_controller_register(dev, &host->rcdev);
+ 	if (err)
+ 		dev_warn(dev, "Failed to register reset controller\n");
++	do { } while (0);
+ 
+ 	if (!has_acpi_companion(dev)) {
+ 		host->generic_phy = devm_phy_get(dev, "ufsphy");
+ 		if (IS_ERR(host->generic_phy)) {
+-			err = dev_err_probe(dev, PTR_ERR(host->generic_phy), "Failed to get PHY\n");
++			err = dev_err_probe(dev, PTR_ERR(host->generic_phy),
++					    "Failed to get PHY\n");
+ 			goto out_variant_clear;
+ 		}
+ 	}
+ 
++	do { } while (0);
+ 	err = ufs_qcom_icc_init(host);
+ 	if (err)
+ 		goto out_variant_clear;
+ 
++	do { } while (0);
+ 	host->device_reset = devm_gpiod_get_optional(dev, "reset",
+ 						     GPIOD_OUT_HIGH);
+ 	if (IS_ERR(host->device_reset)) {
+@@ -1569,6 +1583,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
+ 	if (err)
+ 		goto out_variant_clear;
+ 
++	do { } while (0);
+ 	ufs_qcom_set_caps(hba);
+ 	ufs_qcom_advertise_quirks(hba);
+ 	ufs_qcom_set_host_params(hba);
+@@ -1591,6 +1606,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
+ 	if (drvdata && drvdata->no_phy_retention)
+ 		hba->spm_lvl = UFS_PM_LVL_5;
+ 
++	do { } while (0);
+ 	return 0;
+ 
+ out_variant_clear:
+@@ -2812,12 +2828,15 @@ static int ufs_qcom_probe(struct platform_device *pdev)
+ {
+ 	int err;
+ 	struct device *dev = &pdev->dev;
++	msleep(2000);
+ 
++	do { } while (0);
+ 	/* Perform generic probe */
+ 	err = ufshcd_pltfrm_init(pdev, &ufs_hba_qcom_vops);
+ 	if (err)
+ 		return dev_err_probe(dev, err, "ufshcd_pltfrm_init() failed\n");
+ 
++	do { } while (0);
+ 	return 0;
+ }
+ 
+@@ -2881,7 +2900,24 @@ static struct platform_driver ufs_qcom_pltform = {
+ 		.acpi_match_table = ACPI_PTR(ufs_qcom_acpi_match),
+ 	},
+ };
+-module_platform_driver(ufs_qcom_pltform);
++static int __init ufs_qcom_pltform_init(void)
++{
++	int ret;
++
++
++	do { } while (0);
++	ret = platform_driver_register(&ufs_qcom_pltform);
++	if (!ret)
++		do { } while (0);
++	return ret;
++}
++module_init(ufs_qcom_pltform_init);
++
++static void __exit ufs_qcom_pltform_exit(void)
++{
++	platform_driver_unregister(&ufs_qcom_pltform);
++}
++module_exit(ufs_qcom_pltform_exit);
+ 
+ MODULE_DESCRIPTION("Qualcomm UFS host controller driver");
+ MODULE_LICENSE("GPL v2");
+diff --git a/drivers/ufs/host/ufs-qcom.h b/drivers/ufs/host/ufs-qcom.h
+index 5f979daab..d366322a8 100644
+--- a/drivers/ufs/host/ufs-qcom.h
++++ b/drivers/ufs/host/ufs-qcom.h
+@@ -9,6 +9,10 @@
+ #include <linux/reset.h>
+ #include <soc/qcom/ice.h>
+ #include <ufs/ufshcd.h>
++/* 6.18 port: struct ufsf_feature */
++#include "ufsfeature.h"
++/* 6.18 port: struct ufs_host_params 在 6.18 由 ufshcd-pltfrm.h 提供 */
++#include "ufshcd-pltfrm.h"
+ 
+ #define MPHY_TX_FSM_STATE       0x41
+ #define TX_FSM_HIBERN8          0x1
+@@ -350,6 +354,9 @@ struct ufs_qcom_host {
+ 	bool esi_enabled;
+ 
+ 	u32 saved_tx_eq_g1_setting;
++
++	/* 6.18 port: 6.6 在 CONFIG_UFSFEATURE 下带这个成员 */
++	struct ufsf_feature ufsf;
+ };
+ 
+ struct ufs_qcom_drvdata {
+@@ -374,3 +381,11 @@ ufs_qcom_get_debug_reg_offset(struct ufs_qcom_host *host, u32 reg)
+ int ufs_qcom_testbus_config(struct ufs_qcom_host *host);
+ 
+ #endif /* UFS_QCOM_H_ */
++
++/* 6.18 port: 6.6 的 ufs-qcom.h 提供这个取值函数 */
++static inline struct ufsf_feature *ufs_qcom_get_ufsf(struct ufs_hba *hba)
++{
++	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
++
++	return &host->ufsf;
++}
+diff --git a/drivers/ufs/host/ufshcd-pltfrm.c b/drivers/ufs/host/ufshcd-pltfrm.c
+index 5ac7afe75..1de5059b1 100644
+--- a/drivers/ufs/host/ufshcd-pltfrm.c
++++ b/drivers/ufs/host/ufshcd-pltfrm.c
+@@ -17,6 +17,7 @@
+ 
+ #include <ufs/ufshcd.h>
+ #include "ufshcd-pltfrm.h"
++
+ #include <ufs/unipro.h>
+ 
+ #define UFSHCD_DEFAULT_LANES_PER_DIRECTION		2
+@@ -678,6 +679,7 @@ int ufshcd_pltfrm_init(struct platform_device *pdev,
+ 		return err;
+ 	}
+ 
++
+ 	ufshcd_init_lanes_per_dir(hba);
+ 
+ 	ufshcd_parse_static_tx_eq_settings(hba);
+diff --git a/drivers/ufs/host/ufshcd-pltfrm.h b/drivers/ufs/host/ufshcd-pltfrm.h
+index 0a18a8aed..d7eb41544 100644
+--- a/drivers/ufs/host/ufshcd-pltfrm.h
++++ b/drivers/ufs/host/ufshcd-pltfrm.h
+@@ -7,6 +7,9 @@
+ 
+ #include <ufs/ufshcd.h>
+ 
++/* 6.18 port: 本头里的原型用到它 */
++struct platform_device;
++
+ #define UFS_PWM_MODE 1
+ #define UFS_HS_MODE  2
+ 

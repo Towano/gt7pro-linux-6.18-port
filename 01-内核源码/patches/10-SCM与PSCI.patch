@@ -1,0 +1,405 @@
+diff --git a/drivers/firmware/psci/psci.c b/drivers/firmware/psci/psci.c
+index ff1db984d..0ccef8ebc 100644
+--- a/drivers/firmware/psci/psci.c
++++ b/drivers/firmware/psci/psci.c
+@@ -569,7 +569,7 @@ static void __init psci_init_system_reset2(void)
+ 		psci_system_reset2_supported = true;
+ }
+ 
+-static void __init psci_init_system_off2(void)
++static void __init __maybe_unused psci_init_system_off2(void)
+ {
+ 	int ret;
+ 
+@@ -711,7 +711,13 @@ static int __init psci_probe(void)
+ 		psci_init_cpu_suspend();
+ 		psci_init_system_suspend();
+ 		psci_init_system_reset2();
+-		psci_init_system_off2();
++		/*
++		 * 6.6 没有 SYSTEM_OFF2（PSCI 1.3）。本机固件在 PSCI_FEATURES
++		 * 查询未知功能号时不返回 NOT_SUPPORTED，而是挂住，导致
++		 * psci_dt_init() 永远不返回（setup_arch 卡死，看门狗 30s 复位）。
++		 * 跳过这一条查询。
++		 */
++		/* psci_init_system_off2(); */
+ 		kvm_init_hyp_services();
+ 	}
+ 
+diff --git a/drivers/firmware/qcom/Kconfig b/drivers/firmware/qcom/Kconfig
+index b477d54b4..f2308a9fb 100644
+--- a/drivers/firmware/qcom/Kconfig
++++ b/drivers/firmware/qcom/Kconfig
+@@ -8,7 +8,11 @@ menu "Qualcomm firmware drivers"
+ 
+ config QCOM_SCM
+ 	select QCOM_TZMEM
+-	tristate
++	tristate "Qualcomm SCM interface"
++	help
++	  Say y/m here to build the Qualcomm Secure Channel Manager driver.
++	  Needed by vendor modules that call qcom_scm_* (KGSL DCVS, PAS, etc.).
++	  GKI leaves this unset because no GKI driver selects it.
+ 
+ config QCOM_TZMEM
+ 	tristate
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+index e777b7cb9..5976b503e 100644
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -13,6 +13,7 @@
+ #include <linux/dma-mapping.h>
+ #include <linux/err.h>
+ #include <linux/export.h>
++#include <linux/delay.h>
+ #include <linux/firmware/qcom/qcom_scm.h>
+ #include <linux/firmware/qcom/qcom_tzmem.h>
+ #include <linux/init.h>
+@@ -146,6 +147,9 @@ static const char * const download_mode_name[] = {
+ 
+ static struct qcom_scm *__scm;
+ 
++/* 6.6.118 平台层：PAS shutdown 重试延时 */
++static unsigned int pas_shutdown_retry_delay_ms = 5000;
++
+ static int qcom_scm_clk_enable(void)
+ {
+ 	int ret;
+@@ -467,6 +471,26 @@ void qcom_scm_cpu_power_down(u32 flags)
+ }
+ EXPORT_SYMBOL_GPL(qcom_scm_cpu_power_down);
+ 
++/**
++ * qcom_scm_sec_wdog_deactivate() - Deactivate the secure watchdog
++ *
++ * The AP watchdog is armed by the bootloader; unless firmware is told to
++ * deactivate it, it bites shortly after handover regardless of kernel state.
++ */
++int qcom_scm_sec_wdog_deactivate(void)
++{
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_BOOT,
++		.cmd = QCOM_SCM_BOOT_SEC_WDOG_DIS,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.args[0] = 1,
++		.arginfo = QCOM_SCM_ARGS(1),
++	};
++
++	return qcom_scm_call(__scm->dev, &desc, NULL);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_sec_wdog_deactivate);
++
+ int qcom_scm_set_remote_state(u32 state, u32 id)
+ {
+ 	struct qcom_scm_desc desc = {
+@@ -2487,5 +2511,206 @@ static int __init qcom_scm_init(void)
+ }
+ subsys_initcall(qcom_scm_init);
+ 
++
++/* ==== 6.6.118 平台层 SCM 接口（2026-12-01 移植补丁，来源 厂商 6.6.118 内核源码）==== */
++int qcom_scm_pas_shutdown_retry(u32 peripheral)
++{
++	int ret;
++
++	ret = qcom_scm_pas_shutdown(peripheral);
++	/* No need to retry if the first try worked */
++	if (!ret)
++		return ret;
++
++	pr_err("PAS Shutdown: First call to shutdown failed with error: %d\n", ret);
++	pr_err("PAS Shutdown: Sleeping for: %u\n", pas_shutdown_retry_delay_ms);
++	msleep(pas_shutdown_retry_delay_ms);
++
++	pr_err("PAS Shutdown: Attempting to shutdown peripheral again\n");
++	return qcom_scm_pas_shutdown(peripheral);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_pas_shutdown_retry);
++
++int qcom_scm_io_reset(void)
++{
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_IO,
++		.cmd = QCOM_SCM_IO_RESET,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.arginfo = QCOM_SCM_ARGS(2),
++	};
++
++	return qcom_scm_call_atomic(__scm ? __scm->dev : NULL, &desc, NULL);
++}
++EXPORT_SYMBOL(qcom_scm_io_reset);
++
++int qcom_scm_kgsl_init_regs(u32 gpu_req)
++{
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_GPU,
++		.cmd = QCOM_SCM_SVC_GPU_INIT_REGS,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.args[0] = gpu_req,
++		.arginfo = QCOM_SCM_ARGS(1),
++	};
++
++	if (!__qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_GPU,
++					  QCOM_SCM_SVC_GPU_INIT_REGS))
++		return -EOPNOTSUPP;
++
++	return qcom_scm_call(__scm->dev, &desc, NULL);
++}
++EXPORT_SYMBOL(qcom_scm_kgsl_init_regs);
++
++int qcom_scm_kgsl_dcvs_tuning(u32 mingap, u32 penalty, u32 numbusy)
++{
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_DCVS,
++		.cmd = QCOM_SCM_DCVS_TUNING,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.args[0] = mingap,
++		.args[1] = penalty,
++		.args[2] = numbusy,
++		.arginfo = QCOM_SCM_ARGS(3),
++	};
++
++	return qcom_scm_call(__scm->dev, &desc, NULL);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_kgsl_dcvs_tuning);
++
++bool qcom_scm_dcvs_core_available(void)
++{
++	struct device *dev = __scm ? __scm->dev : NULL;
++
++	return __qcom_scm_is_call_available(dev, QCOM_SCM_SVC_DCVS,
++					    QCOM_SCM_DCVS_INIT) &&
++	       __qcom_scm_is_call_available(dev, QCOM_SCM_SVC_DCVS,
++					    QCOM_SCM_DCVS_UPDATE) &&
++	       __qcom_scm_is_call_available(dev, QCOM_SCM_SVC_DCVS,
++					    QCOM_SCM_DCVS_RESET);
++}
++EXPORT_SYMBOL(qcom_scm_dcvs_core_available);
++
++bool qcom_scm_dcvs_ca_available(void)
++{
++	struct device *dev = __scm ? __scm->dev : NULL;
++
++	return __qcom_scm_is_call_available(dev, QCOM_SCM_SVC_DCVS,
++					    QCOM_SCM_DCVS_INIT_CA_V2) &&
++	       __qcom_scm_is_call_available(dev, QCOM_SCM_SVC_DCVS,
++					    QCOM_SCM_DCVS_UPDATE_CA_V2);
++}
++EXPORT_SYMBOL(qcom_scm_dcvs_ca_available);
++
++int qcom_scm_dcvs_reset(void)
++{
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_DCVS,
++		.cmd = QCOM_SCM_DCVS_RESET,
++		.owner = ARM_SMCCC_OWNER_SIP
++	};
++
++	return qcom_scm_call(__scm ? __scm->dev : NULL, &desc, NULL);
++}
++EXPORT_SYMBOL(qcom_scm_dcvs_reset);
++
++int qcom_scm_dcvs_init_v2(phys_addr_t addr, size_t size, int *version)
++{
++	int ret;
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_DCVS,
++		.cmd = QCOM_SCM_DCVS_INIT_V2,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.args[0] = addr,
++		.args[1] = size,
++		.arginfo = QCOM_SCM_ARGS(2, QCOM_SCM_RW, QCOM_SCM_VAL),
++	};
++	struct qcom_scm_res res;
++
++	ret = qcom_scm_call(__scm->dev, &desc, &res);
++
++	if (ret >= 0)
++		*version = res.result[0];
++	return ret;
++}
++EXPORT_SYMBOL(qcom_scm_dcvs_init_v2);
++
++int qcom_scm_dcvs_init_ca_v2(phys_addr_t addr, size_t size)
++{
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_DCVS,
++		.cmd = QCOM_SCM_DCVS_INIT_CA_V2,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.args[0] = addr,
++		.args[1] = size,
++		.arginfo = QCOM_SCM_ARGS(2, QCOM_SCM_RW, QCOM_SCM_VAL),
++	};
++
++	return qcom_scm_call(__scm->dev, &desc, NULL);
++}
++EXPORT_SYMBOL(qcom_scm_dcvs_init_ca_v2);
++
++int qcom_scm_dcvs_update(int level, s64 total_time, s64 busy_time)
++{
++	int ret;
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_DCVS,
++		.cmd = QCOM_SCM_DCVS_UPDATE,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.args[0] = level,
++		.args[1] = total_time,
++		.args[2] = busy_time,
++		.arginfo = QCOM_SCM_ARGS(3),
++	};
++	struct qcom_scm_res res;
++
++	ret = qcom_scm_call_atomic(__scm->dev, &desc, &res);
++
++	return ret ? : res.result[0];
++}
++EXPORT_SYMBOL(qcom_scm_dcvs_update);
++
++int qcom_scm_dcvs_update_v2(int level, s64 total_time, s64 busy_time)
++{
++	int ret;
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_DCVS,
++		.cmd = QCOM_SCM_DCVS_UPDATE_V2,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.args[0] = level,
++		.args[1] = total_time,
++		.args[2] = busy_time,
++		.arginfo = QCOM_SCM_ARGS(3),
++	};
++	struct qcom_scm_res res;
++
++	ret = qcom_scm_call(__scm->dev, &desc, &res);
++
++	return ret ? : res.result[0];
++}
++EXPORT_SYMBOL(qcom_scm_dcvs_update_v2);
++
++int qcom_scm_dcvs_update_ca_v2(int level, s64 total_time, s64 busy_time,
++			       int context_count)
++{
++	int ret;
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_DCVS,
++		.cmd = QCOM_SCM_DCVS_UPDATE_CA_V2,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.args[0] = level,
++		.args[1] = total_time,
++		.args[2] = busy_time,
++		.args[3] = context_count,
++		.arginfo = QCOM_SCM_ARGS(4),
++	};
++	struct qcom_scm_res res;
++
++	ret = qcom_scm_call(__scm->dev, &desc, &res);
++
++	return ret ? : res.result[0];
++}
++EXPORT_SYMBOL(qcom_scm_dcvs_update_ca_v2);
++
+ MODULE_DESCRIPTION("Qualcomm Technologies, Inc. SCM driver");
+ MODULE_LICENSE("GPL v2");
+diff --git a/drivers/firmware/qcom/qcom_scm.h b/drivers/firmware/qcom/qcom_scm.h
+index a56c8212c..2c9aacf9c 100644
+--- a/drivers/firmware/qcom/qcom_scm.h
++++ b/drivers/firmware/qcom/qcom_scm.h
+@@ -191,4 +191,64 @@ static inline int qcom_scm_remap_error(int err)
+ 	return -EINVAL;
+ }
+ 
++
++/* ==== 6.6.118 平台层常量（2026-12-01 移植补丁）==== */
++#define QCOM_SCM_BOOT_SEC_WDOG_DIS		0x07
++#define QCOM_SCM_BOOT_SEC_WDOG_TRIGGER		0x08
++#define QCOM_SCM_BOOT_WDOG_DEBUG_PART		0x09
++#define QCOM_SCM_BOOT_SPIN_CPU			0x0d
++#define QCOM_SCM_BOOT_SWITCH_MODE		0x0f
++#define QCOM_SCM_BOOT_CONFIG_CPU_ERRATA		0x12
++#define QCOM_SCM_SVC_UTIL			0x03
++#define QCOM_SCM_UTIL_GET_SEC_DUMP_STATE	0x10
++#define QCOM_SCM_UTIL_DUMP_TABLE_ASSIGN		0x13
++#define QCOM_SCM_IO_RESET			0x03
++#define QCOM_SCM_INFO_GET_FEAT_VERSION_CMD	0x03
++#define QCOM_SCM_SVC_PWR			0x09
++#define QCOM_SCM_PWR_IO_DISABLE_PMIC_ARBITER	0x01
++#define QCOM_SCM_MP_MEM_PROTECT_REGION_ID		0x10
++#define QCOM_SCM_MP_CMD_SD_CTRL				0x18
++#define QCOM_SCM_MEMP_SHM_BRIDGE_ENABLE			0x1c
++#define QCOM_SCM_MEMP_SHM_BRIDGE_DELETE			0x1d
++#define QCOM_SCM_MEMP_SHM_BRDIGE_CREATE			0x1e
++#define QCOM_SCM_CP_APERTURE_REG	0x0
++#define QCOM_SCM_CP_LPAC_APERTURE_REG	0x1
++#define QCOM_SCM_SVC_DCVS			0x0D
++#define QCOM_SCM_DCVS_RESET			0x07
++#define QCOM_SCM_DCVS_UPDATE			0x08
++#define QCOM_SCM_DCVS_INIT			0x09
++#define QCOM_SCM_DCVS_UPDATE_V2			0x0a
++#define QCOM_SCM_DCVS_INIT_V2			0x0b
++#define QCOM_SCM_DCVS_INIT_CA_V2		0x0c
++#define QCOM_SCM_DCVS_UPDATE_CA_V2		0x0d
++#define QCOM_SCM_DCVS_TUNING			0x0e
++#define QCOM_SCM_ES_CONFIG_SET_ICE_KEY_V2	0x05
++#define QCOM_SCM_ES_CLEAR_ICE_KEY		0x06
++#define QCOM_SCM_ES_DERIVE_RAW_SECRET	0x07
++#define QCOM_SCM_LMH_DEBUG_FETCH_DATA		0x0D
++#define QCOM_SCM_SMMU_SECURE_LUT		0x03
++#define QCOM_SCM_SVC_CAMERA			0x18
++#define QCOM_SCM_CAMERA_PROTECT_ALL		0x06
++#define QCOM_SCM_CAMERA_PROTECT_PHY_LANES	0x07
++#define QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS	0x0A
++#define QCOM_SCM_WAITQ_ACK			0x01
++#define QCOM_SCM_GET_WQ_QUEUE_INFO		0x04
++#define QCOM_SCM_SVC_TSENS			0x1E
++#define QCOM_SCM_TSENS_INIT_ID			0x5
++#define QCOM_SCM_SVC_OEM_POWER			0x09
++#define QCOM_SCM_OEM_POWER_REBOOT		0x22
++#define QCOM_SCM_OEM_POWER_CUSTOM_REBOOT	0x23
++#define QCOM_SCM_SVC_QSEELOG			0x01
++#define QCOM_SCM_QSEELOG_REGISTER		0x06
++#define QCOM_SCM_QUERY_ENCR_LOG_FEAT_ID		0x0b
++#define QCOM_SCM_REQUEST_ENCR_LOG_ID		0x0c
++#define QCOM_SCM_QUERY_LOG_STATUS		0x0F
++#define QCOM_SCM_FEAT_LOG_ID			0x0a
++#define QCOM_SCM_WAITQ_WAKE	3
++
++
++/* ---- 6.6.118 平台层补充（2026-12-01，供 DCVS/GPU 接口用）---- */
++#define QCOM_SCM_RW			0x03
++#define QCOM_SCM_VAL			0x04
++
+ #endif
+diff --git a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
+index a55ca7712..bdf2d8228 100644
+--- a/include/linux/firmware/qcom/qcom_scm.h
++++ b/include/linux/firmware/qcom/qcom_scm.h
+@@ -64,6 +64,7 @@ bool qcom_scm_is_available(void);
+ int qcom_scm_set_cold_boot_addr(void *entry);
+ int qcom_scm_set_warm_boot_addr(void *entry);
+ void qcom_scm_cpu_power_down(u32 flags);
++int qcom_scm_sec_wdog_deactivate(void);
+ int qcom_scm_set_remote_state(u32 state, u32 id);
+ 
+ struct qcom_scm_pas_metadata {
+@@ -181,4 +182,22 @@ int qcom_scm_qtee_invoke_smc(phys_addr_t inbuf, size_t inbuf_size,
+ int qcom_scm_qtee_callback_response(phys_addr_t buf, size_t buf_size,
+ 				    u64 *result, u64 *response_type);
+ 
++
++/* ==== 6.6.118 平台层 SCM 接口声明（2026-12-01 移植补丁）==== */
++#if IS_ENABLED(CONFIG_ARCH_QCOM)
++int qcom_scm_pas_shutdown_retry(u32 peripheral);
++int qcom_scm_io_reset(void);
++int qcom_scm_kgsl_init_regs(u32 gpu_req);
++int qcom_scm_kgsl_dcvs_tuning(u32 mingap, u32 penalty, u32 numbusy);
++bool qcom_scm_dcvs_core_available(void);
++bool qcom_scm_dcvs_ca_available(void);
++int qcom_scm_dcvs_reset(void);
++int qcom_scm_dcvs_init_v2(phys_addr_t addr, size_t size, int *version);
++int qcom_scm_dcvs_init_ca_v2(phys_addr_t addr, size_t size);
++int qcom_scm_dcvs_update(int level, s64 total_time, s64 busy_time);
++int qcom_scm_dcvs_update_v2(int level, s64 total_time, s64 busy_time);
++int qcom_scm_dcvs_update_ca_v2(int level, s64 total_time, s64 busy_time,
++			       int context_count);
++#endif
++
+ #endif

@@ -1,0 +1,24 @@
+diff --git a/drivers/watchdog/Kconfig b/drivers/watchdog/Kconfig
+index 05008d937..8dbfdaa18 100644
+--- a/drivers/watchdog/Kconfig
++++ b/drivers/watchdog/Kconfig
+@@ -2355,3 +2355,10 @@ config KEEMBAY_WATCHDOG
+ 	  module will be called keembay_wdt.
+ 
+ endif # WATCHDOG
++
++config GHWDT_PET
++	tristate "Minimal Gunyah virtual watchdog petting"
++	depends on ARM64
++	help
++	  Pets the Gunyah hypervisor virtual watchdog over SMCCC.  Without it
++	  the AP watchdog bites about 26 seconds after kernel handover.
+diff --git a/drivers/watchdog/Makefile b/drivers/watchdog/Makefile
+index b680e4d3c..2e64c049d 100644
+--- a/drivers/watchdog/Makefile
++++ b/drivers/watchdog/Makefile
+@@ -243,3 +243,4 @@ obj-$(CONFIG_MENZ069_WATCHDOG) += menz69_wdt.o
+ obj-$(CONFIG_RAVE_SP_WATCHDOG) += rave-sp-wdt.o
+ obj-$(CONFIG_STPMIC1_WATCHDOG) += stpmic1_wdt.o
+ obj-$(CONFIG_SL28CPLD_WATCHDOG) += sl28cpld_wdt.o
++obj-$(CONFIG_GHWDT_PET) += ghwdt_pet.o

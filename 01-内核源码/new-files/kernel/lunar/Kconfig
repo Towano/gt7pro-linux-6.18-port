@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# LunarKernel module layer: in-kernel batch loader for boot-only installs.
+
+config LUNAR_MODULE_BATCH
+	bool "LunarKernel in-kernel module batch loader"
+	help
+	  Lets a boot-only install carry its modules in the kernel's built-in
+	  initramfs and load them from an in-kernel list after first stage,
+	  through the normal module load path (signature, vermagic,
+	  modversions and LSM file hooks included).  Only a failure is not
+	  fatal, so a missing module is logged and skipped instead of
+	  stopping the boot.
+
+	  The list is /lib/modules/lunar_batch.load, one module per line:
+	  "<name>.ko [parameters]".  Blank lines and lines starting with
+	  '#' are ignored.
+
+	  Ported from Lunation-Studio/lunarkernel_vendor_oss
+	  core/module_layer (GPL-2.0-only).
+
+config LUNAR_MODULE_BLOCKLIST
+	bool
+	depends on LUNAR_MODULE_BATCH
+	help
+	  Optional blocklist support.  Not used by this port.
+
+config LUNAR_BATCH_TRIGGER
+	tristate "LunarKernel module batch trigger"
+	depends on LUNAR_MODULE_BATCH
+	help
+	  Builds the small module whose init runs the in-kernel batch loader.
+	  It is the last entry of /lib/modules/modules.load: first-stage init
+	  loads it while the initramfs is still the root, and it then loads
+	  everything listed in /lib/modules/lunar_batch.load.
+
+	  Ported from Lunation-Studio/lunarkernel_vendor_oss
+	  core/module_layer (GPL-2.0-only).

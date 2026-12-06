@@ -1,0 +1,128 @@
+diff --git a/Kconfig.ext b/Kconfig.ext
+index 48d805f0b..7ad311945 100644
+--- a/Kconfig.ext
++++ b/Kconfig.ext
+@@ -1,3 +1,8 @@
+-# SPDX-License-Identifier: GPL-2.0
+-# This file is intentionally empty. It's used as a placeholder for when
+-# KCONFIG_EXT_PREFIX isn't defined.
++# SPDX-License-Identifier: GPL-2.0-only
++#
++# ANDROID: Extended Kconfig for external projects.
++# KCONFIG_EXT_PREFIX isn't defined for in-tree builds, so this is a no-op
++# unless an external project sets it.
++#
++# OPLUS vendor modules
++source "vendor/Kconfig"
+diff --git a/drivers/Kconfig b/drivers/Kconfig
+index 4915a6386..9dfafec1f 100644
+--- a/drivers/Kconfig
++++ b/drivers/Kconfig
+@@ -251,4 +251,6 @@ source "drivers/hte/Kconfig"
+ 
+ source "drivers/cdx/Kconfig"
+ 
++source "drivers/vendor/Kconfig"
++
+ endmenu
+diff --git a/drivers/Makefile b/drivers/Makefile
+index 8e1ffa435..792dc03aa 100644
+--- a/drivers/Makefile
++++ b/drivers/Makefile
+@@ -10,7 +10,6 @@ obj-y				+= cache/
+ obj-y				+= irqchip/
+ obj-y				+= bus/
+ 
+-obj-$(CONFIG_GENERIC_PHY)	+= phy/
+ 
+ # GPIO must come after pinctrl as gpios may need to mux pins etc
+ obj-$(CONFIG_PINCTRL)		+= pinctrl/
+@@ -55,6 +54,7 @@ obj-$(CONFIG_REGULATOR)		+= regulator/
+ 
+ # reset controllers early, since gpu drivers might rely on them to initialize
+ obj-$(CONFIG_RESET_CONTROLLER)	+= reset/
++obj-$(CONFIG_GENERIC_PHY)	+= phy/
+ 
+ # tty/ comes before char/ so that the VT console is the boot-time
+ # default.
+@@ -131,7 +131,6 @@ obj-$(CONFIG_PM_OPP)		+= opp/
+ obj-$(CONFIG_CPU_FREQ)		+= cpufreq/
+ obj-$(CONFIG_CPU_IDLE)		+= cpuidle/
+ obj-y				+= mmc/
+-obj-y				+= ufs/
+ obj-$(CONFIG_MEMSTICK)		+= memstick/
+ obj-$(CONFIG_INFINIBAND)	+= infiniband/
+ obj-y				+= firmware/
+@@ -187,6 +186,7 @@ obj-$(CONFIG_MULTIPLEXER)	+= mux/
+ obj-$(CONFIG_SIOX)		+= siox/
+ obj-$(CONFIG_GNSS)		+= gnss/
+ obj-$(CONFIG_INTERCONNECT)	+= interconnect/
++obj-y				+= ufs/
+ obj-$(CONFIG_COUNTER)		+= counter/
+ obj-$(CONFIG_MOST)		+= most/
+ obj-$(CONFIG_PECI)		+= peci/
+@@ -197,3 +197,5 @@ obj-$(CONFIG_DPLL)		+= dpll/
+ 
+ obj-$(CONFIG_DIBS)		+= dibs/
+ obj-$(CONFIG_S390)		+= s390/
++
++obj-y += vendor/
+diff --git a/init/Kconfig b/init/Kconfig
+index 0ee694c18..1553d8022 100644
+--- a/init/Kconfig
++++ b/init/Kconfig
+@@ -541,6 +541,7 @@ source "kernel/irq/Kconfig"
+ source "kernel/time/Kconfig"
+ source "kernel/bpf/Kconfig"
+ source "kernel/Kconfig.preempt"
++source "kernel/lunar/Kconfig"
+ 
+ menu "CPU/Task time and stats accounting"
+ 
+@@ -1434,6 +1435,15 @@ config CHECKPOINT_RESTORE
+ 
+ 	  If unsure, say N here.
+ 
++config SCHED_WALT
++	tristate "Support window based load tracking"
++	depends on SMP
++	help
++	  WALT (Window Assisted Load Tracking) maintains a tunable window
++	  based set of metrics for tasks and runqueues. These metrics guide
++	  task placement and cpufreq governor decisions.
++	  Ported from the Qualcomm/OPlus 6.6 kernel for GT7 Pro.
++
+ config SCHED_AUTOGROUP
+ 	bool "Automatic process group scheduling"
+ 	select CGROUPS
+diff --git a/init/Makefile b/init/Makefile
+index d6f75d890..ebc5fcb0f 100644
+--- a/init/Makefile
++++ b/init/Makefile
+@@ -60,3 +60,4 @@ include/generated/utsversion.h: FORCE
+ 
+ $(obj)/version-timestamp.o: include/generated/utsversion.h
+ CFLAGS_version-timestamp.o := -include include/generated/utsversion.h
++obj-y += lunar_log.o
+diff --git a/usr/Kconfig b/usr/Kconfig
+index 9279a2893..d974a28f0 100644
+--- a/usr/Kconfig
++++ b/usr/Kconfig
+@@ -227,3 +227,17 @@ config INITRAMFS_COMPRESSION_NONE
+ 	  filesystem image will be present in memory simultaneously
+ 
+ endchoice
++
++config LUNAR_INITRAMFS_LAST
++	bool "Unpack the built-in initramfs after the bootloader's ramdisk"
++	depends on BLK_DEV_INITRD
++	help
++	  LunarKernel (lunar/core/module_layer): unpack the built-in initramfs
++	  after the ramdisk the bootloader passes, so the files it carries (the
++	  module layer: /lib/modules and its lists) replace same-named ones of
++	  the device's ramdisks, while everything else (init, fstab, recovery)
++	  stays the device's own.  With no ramdisk passed, or with
++	  INITRAMFS_FORCE, the built-in initramfs is the only one, as before.
++
++	  Ported from Lunation-Studio/lunarkernel_vendor_oss
++	  core/module_layer (GPL-2.0-only).
